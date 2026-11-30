@@ -20,6 +20,20 @@ function revokeAdminToken(token) {
   if (token) tokens.delete(token);
 }
 
+/** 按成员 ID 吊销其全部桌面端管理 token（权限/管理员身份变更时即时生效） */
+function revokeAdminTokensForMember(memberId) {
+  const id = Number(memberId);
+  if (!Number.isFinite(id) || id <= 0) return 0;
+  let n = 0;
+  for (const [token, session] of tokens.entries()) {
+    if (Number(session?.user?.id) === id) {
+      tokens.delete(token);
+      n += 1;
+    }
+  }
+  return n;
+}
+
 function getAdminTokenFromReq(req) {
   const header = String(req.get("x-admin-token") || "").trim();
   if (header) return header;
@@ -67,6 +81,7 @@ function buildAdminUserFromMember(member) {
 module.exports = {
   issueAdminToken,
   revokeAdminToken,
+  revokeAdminTokensForMember,
   getAdminTokenFromReq,
   attachAdminTokenUser,
   buildAdminUserFromMember,

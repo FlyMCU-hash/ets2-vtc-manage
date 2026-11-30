@@ -135,12 +135,39 @@ function resetNavMagnet() {
   })
 }
 
+const sideRef = ref<HTMLElement | null>(null)
+const AUTO_COLLAPSE_DELAY = 600
+let autoCollapseTimer = 0
+
+function cancelAutoCollapse() {
+  if (autoCollapseTimer) {
+    window.clearTimeout(autoCollapseTimer)
+    autoCollapseTimer = 0
+  }
+}
+
+function scheduleAutoCollapse() {
+  cancelAutoCollapse()
+  if (session.collapsed) return
+  autoCollapseTimer = window.setTimeout(() => session.collapseNav(), AUTO_COLLAPSE_DELAY)
+}
+
+function onSideMouseEnter() {
+  cancelAutoCollapse()
+  if (session.collapsed) session.expandNav()
+}
+
+function onSideMouseLeave() {
+  scheduleAutoCollapse()
+}
+
 onMounted(() => {
   const nav = navRef.value
   nav?.addEventListener('mousemove', onNavMove)
   nav?.addEventListener('mouseleave', resetNavMagnet)
 })
 onUnmounted(() => {
+  cancelAutoCollapse()
   const nav = navRef.value
   nav?.removeEventListener('mousemove', onNavMove)
   nav?.removeEventListener('mouseleave', resetNavMagnet)
@@ -149,7 +176,12 @@ onUnmounted(() => {
 
 <template>
   <div class="shell">
-    <aside class="side" :class="{ collapsed: session.collapsed }">
+    <aside
+      ref="sideRef"
+      class="side"
+      :class="{ collapsed: session.collapsed }"
+      @mouseenter="onSideMouseEnter"
+      @mouseleave="onSideMouseLeave">
       <div class="side-head">
         <img class="brand-logo" :src="logoUrl" alt="" />
         <strong v-if="!session.collapsed">Peak 车队中心</strong>

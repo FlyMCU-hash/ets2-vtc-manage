@@ -144,6 +144,16 @@ export const useSession = defineStore('session', {
       this.collapsed = !this.collapsed
       storage.setNavCollapsed(this.collapsed)
     },
+    collapseNav() {
+      if (this.collapsed) return
+      this.collapsed = true
+      storage.setNavCollapsed(true)
+    },
+    expandNav() {
+      if (!this.collapsed) return
+      this.collapsed = false
+      storage.setNavCollapsed(false)
+    },
     openTab(id: string) {
       this.tab = id
     },

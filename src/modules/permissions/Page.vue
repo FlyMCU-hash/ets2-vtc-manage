@@ -1,13 +1,17 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { request } from '@/kernel/http'
 import { fail, ok } from '@/kernel/toast'
+import { storage } from '@/kernel/storage'
 import { PERM_KEYS, type PermKey } from '@/kernel/types'
 
+const isSuper = computed(() => Boolean(storage.user()?.isSuper))
+
 const defs = ref<{ key: PermKey; label: string }[]>(
-  PERM_KEYS.map((key) => ({ key, label: { members: '成员', points: '积分', activities: '活动', store: '商城', monitor: '监控', settings: '设置' }[key] })),
+  PERM_KEYS.map((key) => ({ key, label: { members: '成员', points: '积分', activities: '活动', store: '商城', dlc: 'DLC', monitor: '监控', settings: '设置' }[key] })),
 )
 const admins = ref<Record<string, unknown>[]>([])
+const revoking = ref(false)
 
 onMounted(load)
 async function load() {
@@ -38,10 +42,29 @@ async function toggle(admin: Record<string, unknown>, key: PermKey) {
     fail(error)
   }
 }
+async function revokeAll() {
+  if (revoking.value) return
+  if (!window.confirm('确定一键回收全部普通管理员的全部权限？被回收后将无法再进入任何管理功能（超级管理员不受影响）。')) return
+  revoking.value = true
+  try {
+    const data = await request<Record<string, unknown>>('/api/permissions/revoke-all', { admin: true, method: 'POST', body: {} })
+    ok(`${data.message || '已回收全部权限'}`)
+    await load()
+  } catch (error) {
+    fail(error)
+  } finally {
+    revoking.value = false
+  }
+}
 </script>
 
 <template>
-  <header class="page-head"><div><h1>权限管理</h1></div></header>
+  <header class="page-head">
+    <div><h1>权限管理</h1></div>
+    <button v-if="isSuper" class="btn-danger" :disabled="revoking" @click="revokeAll">
+      {{ revoking ? '回收中' : '一键回收全部权限' }}
+    </button>
+  </header>
   <div class="table-wrap">
     <table>
       <thead>

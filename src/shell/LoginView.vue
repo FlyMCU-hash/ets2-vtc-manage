@@ -99,17 +99,26 @@ function wait(ms: number) {
 
 <template>
   <div class="login">
+    <div class="login-grid" aria-hidden="true"></div>
+    <div class="login-ring ring-1" aria-hidden="true"></div>
+    <div class="login-ring ring-2" aria-hidden="true"></div>
     <div class="blob blob-1" aria-hidden="true"></div>
     <div class="blob blob-2" aria-hidden="true"></div>
     <div class="blob blob-3" aria-hidden="true"></div>
+    <div class="blob blob-4" aria-hidden="true"></div>
     <form class="login-card" :class="{ leaving: done }" @submit.prevent="submit">
-      <img class="login-logo" :src="logoUrl" alt="" />
+      <div class="login-logo-wrap">
+        <span class="login-halo" aria-hidden="true"></span>
+        <img class="login-logo" :src="logoUrl" alt="" />
+      </div>
       <h1>Peak 车队中心</h1>
+      <p class="login-tagline">车队接档 · 活动 · 商城 一站式管理中心</p>
       <p class="ping" :class="{ ok: online }"><i></i>{{ ping }}</p>
       <label class="field">
         <span>TMP ID</span>
         <div class="login-id" :class="{ open: accountOpen }" @focusout="closeAccounts">
-          <input v-model="tmpId" autocomplete="username" />
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z" /><path d="M4.5 20c1.4-3.4 4.3-5 7.5-5s6.1 1.6 7.5 5" /></svg>
+          <input v-model="tmpId" autocomplete="username" placeholder="例如 1234567" />
           <button v-if="accounts.length" type="button" class="login-id-toggle" aria-label="选择已保存账号" @mousedown.prevent @click="toggleAccounts">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6.5 8 10.5 12 6.5" /></svg>
           </button>
@@ -125,7 +134,13 @@ function wait(ms: number) {
           </ul>
         </div>
       </label>
-      <label class="field"><span>密码</span><input v-model="password" type="password" autocomplete="current-password" /></label>
+      <label class="field">
+        <span>密码</span>
+        <div class="login-input">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2.5" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></svg>
+          <input v-model="password" type="password" autocomplete="current-password" placeholder="输入登录密码" />
+        </div>
+      </label>
       <p v-if="errorText" class="login-error">{{ errorText }}</p>
       <button class="btn login-submit" :class="{ busy, done }" :disabled="busy || done" type="submit">
         <span v-if="!busy && !done" class="login-submit-label">登录</span>
@@ -135,5 +150,6 @@ function wait(ms: number) {
         </svg>
       </button>
     </form>
+    <p class="login-version">© 2026 车队中心 · v2026.11.30-alpha</p>
   </div>
 </template>

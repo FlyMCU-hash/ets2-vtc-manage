@@ -8,6 +8,7 @@ export type PermKey =
   | 'points'
   | 'activities'
   | 'store'
+  | 'dlc'
   | 'monitor'
   | 'settings'
 
@@ -16,6 +17,7 @@ export const PERM_KEYS: PermKey[] = [
   'points',
   'activities',
   'store',
+  'dlc',
   'monitor',
   'settings',
 ]

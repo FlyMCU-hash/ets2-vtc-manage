@@ -8,7 +8,7 @@ type Member = Record<string, unknown>
 const items = ref<Member[]>([])
 const query = ref('')
 const editing = ref<Member | null>(null)
-const form = reactive({ name: '', qq: '', role: '', score: '', password: '' })
+const form = reactive({ name: '', qq: '', role: '', score: '', password: '', tmpId: '', isAdmin: false })
 
 const visible = computed(() => {
   const q = query.value.trim().toLowerCase()
@@ -34,6 +34,8 @@ function edit(item: Member) {
     role: `${item.role || ''}`,
     score: `${item.score ?? 0}`,
     password: '',
+    tmpId: `${item.tmpId || ''}`,
+    isAdmin: Boolean(item.isAdmin),
   })
 }
 async function save() {
@@ -43,10 +45,12 @@ async function save() {
       admin: true,
       method: 'PUT',
       body: {
+        tmpId: form.tmpId.trim() || null,
         name: form.name.trim(),
         qq: form.qq.trim() || null,
         role: form.role.trim() || null,
         score: Number(form.score) || 0,
+        isAdmin: form.isAdmin,
         ...(form.password.trim() ? { password: form.password.trim() } : {}),
       },
     })
@@ -106,7 +110,7 @@ async function syncDates() {
       <tbody>
         <tr v-for="item in visible" :key="String(item.id)" :class="{ 'is-left': item.left }">
           <td>{{ item.number || '—' }}</td><td>{{ item.tmpId }}</td>
-          <td>{{ item.name }} <span v-if="item.left" class="pill danger">离队</span></td>
+          <td>{{ item.name }} <span v-if="item.isAdmin && !item.isSuper" class="pill">管理员</span> <span v-if="item.left" class="pill danger">离队</span></td>
           <td>{{ item.role || '—' }}</td><td>{{ item.qq || '—' }}</td><td>{{ item.score ?? 0 }}</td><td>{{ item.joinDate || '—' }}</td>
           <td class="row">
             <button class="btn-ghost" @click="edit(item)">编辑</button>
@@ -120,11 +124,13 @@ async function syncDates() {
   <div v-if="editing" class="modal-back" @click.self="editing = null">
     <div class="modal card">
       <h2>编辑 {{ editing.name }}</h2>
+      <label class="field"><span>TMP ID</span><input v-model="form.tmpId" /></label>
       <label class="field"><span>昵称</span><input v-model="form.name" /></label>
       <label class="field"><span>QQ</span><input v-model="form.qq" /></label>
       <label class="field"><span>职位</span><input v-model="form.role" /></label>
       <label class="field"><span>积分</span><input v-model="form.score" /></label>
       <label class="field"><span>重置密码（留空不修改）</span><input v-model="form.password" type="password" /></label>
+      <div class="row"><span class="check-line"><input v-model="form.isAdmin" type="checkbox" /> 管理员身份</span></div>
       <div class="row"><button class="btn-ghost" @click="editing = null">取消</button><button class="btn" @click="save">保存</button></div>
     </div>
   </div>

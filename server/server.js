@@ -14,6 +14,7 @@ const db = require("./db");
 const {
   issueAdminToken,
   revokeAdminToken,
+  revokeAdminTokensForMember,
   getAdminTokenFromReq,
   attachAdminTokenUser,
 } = require("./adminAuth");
@@ -247,6 +248,40 @@ function requireAuth(req, res, next) {
     return noStore(res).status(401).json({ ok: false, message: "未登录" });
   }
   return redirectNoStore(res, "/login");
+}
+
+const PERM = db.PERMISSION_DEFS.map((d) => d.key);
+
+/**
+ * 业务接口权限拦截：超管放行；`permissions[key] === false` 即回收。
+ * 先过 requireAuth，再校验权限字段，使「取消勾选=回收」真正在接口层生效。
+ */
+function requirePerm(permKey) {
+  return (req, res, next) => {
+    requireAuth(req, res, (err) => {
+      if (err) return next(err);
+      const user = req.session?.user;
+      if (!user || (req.session && !req.session.user)) {
+        return next();
+      }
+      const isSuper = Boolean(user.isSuper || user.role === "super");
+      if (isSuper || !PERM.includes(permKey)) return next();
+      const perms = user.permissions || {};
+      if (perms[permKey] === false) {
+        return noStore(res).status(403).json({ ok: false, message: "无管理权限执行此操作" });
+      }
+      return next();
+    });
+  };
+}
+
+/** 权限/管理员身份变更后即时吊销该成员在桌面端与接档器客户端的所有 token */
+function revokeMemberSessions(memberId) {
+  const id = Number(memberId);
+  if (!Number.isFinite(id) || id <= 0) return 0;
+  let n = revokeAdminTokensForMember(id);
+  n += revokeTokensForMember(id);
+  return n;
 }
 
 app.post("/api/login", async (req, res) => {
@@ -499,12 +534,8 @@ app.get("/api/dashboard", requireAuth, async (req, res) => {
 });
 
 /* ---------- 权限设置 ---------- */
-app.get("/api/permissions", requireAuth, async (req, res) => {
+app.get("/api/permissions", requirePerm("settings"), async (req, res) => {
   try {
-    const user = req.session.user;
-    if (!user?.isSuper && user?.permissions?.settings === false) {
-      return res.status(403).json({ ok: false, message: "无权限访问设置" });
-    }
     const admins = await db.listAdmins();
     res.json({
       ok: true,
@@ -514,6 +545,29 @@ app.get("/api/permissions", requireAuth, async (req, res) => {
   } catch (err) {
     console.error("permissions list error:", err.message);
     res.status(500).json({ ok: false, message: "读取权限失败" });
+  }
+});
+
+/* ---------- 一键回收全部权限（仅超级管理员可执行） ---------- */
+app.post("/api/permissions/revoke-all", requireAuth, async (req, res) => {
+  try {
+    const user = req.session?.user;
+    if (!user?.isSuper) {
+      return res.status(403).json({ ok: false, message: "仅超级管理员可一键回收全部权限" });
+    }
+    const admins = await db.listAdmins();
+    const allFalse = db.defaultPermissions(false);
+    let revoked = 0;
+    for (const admin of admins) {
+      const next = db.parsePermissions(allFalse);
+      await db.updateAdminPermissions(Number(admin.id), next);
+      revokeMemberSessions(admin.id);
+      revoked += 1;
+    }
+    res.json({ ok: true, revoked, message: `已回收 ${revoked} 名管理员的全部权限` });
+  } catch (err) {
+    console.error("permissions revoke-all error:", err.message);
+    res.status(500).json({ ok: false, message: "回收全部权限失败" });
   }
 });
 
@@ -546,12 +600,8 @@ app.delete("/api/oplog", requireAuth, (req, res) => {
   }
 });
 
-app.put("/api/permissions/:id", requireAuth, async (req, res) => {
+app.put("/api/permissions/:id", requirePerm("settings"), async (req, res) => {
   try {
-    const user = req.session.user;
-    if (!user?.isSuper && user?.permissions?.settings === false) {
-      return res.status(403).json({ ok: false, message: "无权限修改权限设置" });
-    }
     const result = await db.updateAdminPermissions(
       Number(req.params.id),
       req.body?.permissions || {}
@@ -563,6 +613,7 @@ app.put("/api/permissions/:id", requireAuth, async (req, res) => {
     if (result.notAdmin) {
       return res.status(400).json({ ok: false, message: "该账号不是管理员" });
     }
+    revokeMemberSessions(Number(req.params.id));
     res.json({ ok: true, item: result });
   } catch (err) {
     console.error("permissions update error:", err.message);
@@ -859,7 +910,7 @@ async function resolveVtcId(sampleTmpId) {
 }
 
 /* ---------- TMP 玩家信息（代理，多源回退） ---------- */
-app.get("/api/tmp-player/:tmpId", requireAuth, async (req, res) => {
+app.get("/api/tmp-player/:tmpId", requirePerm("members"), async (req, res) => {
   const tmpId = String(req.params.tmpId || "").trim();
   if (!tmpId) {
     return res.status(400).json({ ok: false, message: "TMP ID 必填" });
@@ -893,7 +944,7 @@ function nextUidNumber(members) {
 }
 
 /* ---------- 成员管理（MySQL） ---------- */
-app.get("/api/members", requireAuth, async (req, res) => {
+app.get("/api/members", requirePerm("members"), async (req, res) => {
   try {
     let items = (await db.listMembers()).map((m) => ({
       ...m,
@@ -907,7 +958,7 @@ app.get("/api/members", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/members", requireAuth, async (req, res) => {
+app.post("/api/members", requirePerm("members"), async (req, res) => {
   const { number, tmpId, name, qq, role, score, joinDate, password, isAdmin } = req.body || {};
   if (!tmpId || !name) {
     return res.status(400).json({ ok: false, message: "登录账号和昵称必填" });
@@ -955,7 +1006,7 @@ app.post("/api/members", requireAuth, async (req, res) => {
 });
 
 /** 从 TruckersMP / EVM 车队同步在队成员的入队时间 */
-app.post("/api/members/sync-join-dates", requireAuth, async (req, res) => {
+app.post("/api/members/sync-join-dates", requirePerm("members"), async (req, res) => {
   try {
     const members = await db.listMembers();
     const active = members.filter((m) => !m.left && m.tmpId);
@@ -1000,7 +1051,7 @@ app.post("/api/members/sync-join-dates", requireAuth, async (req, res) => {
   }
 });
 
-app.put("/api/members/:id", requireAuth, async (req, res) => {
+app.put("/api/members/:id", requirePerm("members"), async (req, res) => {
   const id = Number(req.params.id);
   const { number, tmpId, name, qq, role, score, joinDate, password, isAdmin } = req.body || {};
   try {
@@ -1029,6 +1080,12 @@ app.put("/api/members/:id", requireAuth, async (req, res) => {
     if (row && row.isSuper) {
       return res.status(403).json({ ok: false, message: "超级管理员不可在此修改" });
     }
+    const nextRow = row;
+    const wasAdmin = Boolean(current.is_admin);
+    const nowAdmin = Boolean(nextRow.is_admin) || Boolean(nextRow.is_super);
+    if (wasAdmin !== nowAdmin) {
+      revokeMemberSessions(nextRow.id);
+    }
     res.json({ ok: true, item: db.mapMember(row) });
   } catch (err) {
     console.error("update member error:", err.message);
@@ -1036,7 +1093,7 @@ app.put("/api/members/:id", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/members/:id/leave", requireAuth, async (req, res) => {
+app.post("/api/members/:id/leave", requirePerm("members"), async (req, res) => {
   try {
     const result = await db.leaveMember(Number(req.params.id));
     if (!result) return res.status(404).json({ ok: false, message: "成员不存在" });
@@ -1046,7 +1103,7 @@ app.post("/api/members/:id/leave", requireAuth, async (req, res) => {
     if (result.alreadyLeft) {
       return res.status(400).json({ ok: false, message: "该成员已退队" });
     }
-    revokeTokensForMember(result.row && result.row.id);
+    revokeMemberSessions(result.row && result.row.id);
     res.json({ ok: true, item: db.mapMember(result.row) });
   } catch (err) {
     console.error("leave member error:", err.message);
@@ -1054,14 +1111,14 @@ app.post("/api/members/:id/leave", requireAuth, async (req, res) => {
   }
 });
 
-app.delete("/api/members/:id", requireAuth, async (req, res) => {
+app.delete("/api/members/:id", requirePerm("members"), async (req, res) => {
   try {
     const ok = await db.deleteMember(Number(req.params.id));
     if (ok && ok.isSuper) {
       return res.status(403).json({ ok: false, message: "超级管理员不可删除" });
     }
     if (!ok) return res.status(404).json({ ok: false, message: "成员不存在" });
-    revokeTokensForMember(Number(req.params.id));
+    revokeMemberSessions(Number(req.params.id));
     res.json({ ok: true });
   } catch (err) {
     console.error("delete member error:", err.message);
@@ -1112,7 +1169,7 @@ function resolveActivityCheckinReward(activity) {
 }
 
 /* ---------- 积分管理 ---------- */
-app.get("/api/points", requireAuth, async (req, res) => {
+app.get("/api/points", requirePerm("points"), async (req, res) => {
   try {
     const logs = readJson("points.json", POINT_SEED);
     const members = await db.listMembers();
@@ -1129,7 +1186,7 @@ app.get("/api/points", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/points", requireAuth, async (req, res) => {
+app.post("/api/points", requirePerm("points"), async (req, res) => {
   const { memberId, delta, reason } = req.body || {};
   try {
     const change = Number(delta);
@@ -1541,7 +1598,7 @@ function normalizeCheckinConfigs(raw) {
   return checkinAuto.withFittedIds(mapped);
 }
 
-app.post("/api/activities", requireAuth, async (req, res) => {
+app.post("/api/activities", requirePerm("activities"), async (req, res) => {
   try {
     const {
       name,
@@ -1574,7 +1631,7 @@ app.post("/api/activities", requireAuth, async (req, res) => {
   }
 });
 
-app.put("/api/activities/:id", requireAuth, async (req, res) => {
+app.put("/api/activities/:id", requirePerm("activities"), async (req, res) => {
   try {
     const id = Number(req.params.id);
     const body = req.body || {};
@@ -1605,7 +1662,7 @@ app.put("/api/activities/:id", requireAuth, async (req, res) => {
   }
 });
 
-app.delete("/api/activities/:id", requireAuth, async (req, res) => {
+app.delete("/api/activities/:id", requirePerm("activities"), async (req, res) => {
   try {
     const id = Number(req.params.id);
     const ok = await bizDb.deleteActivity(id);
@@ -1657,7 +1714,7 @@ async function runAutoCheckinScan() {
   });
 }
 
-app.post("/api/checkins/scan", requireAuth, async (req, res) => {
+app.post("/api/checkins/scan", requirePerm("activities"), async (req, res) => {
   try {
     const result = await checkinAuto.scanAndCheckin({
       listActivities: () => bizDb.listActivities(),
@@ -1684,7 +1741,7 @@ app.post("/api/checkins/scan", requireAuth, async (req, res) => {
 });
 
 /* ---------- 签到记录 ---------- */
-app.get("/api/checkins", requireAuth, async (req, res) => {
+app.get("/api/checkins", requirePerm("activities"), async (req, res) => {
   try {
     const activityId = req.query.activityId ? Number(req.query.activityId) : null;
     const items = await bizDb.listCheckins({
@@ -1714,7 +1771,7 @@ app.get("/api/checkins", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/checkins", requireAuth, async (req, res) => {
+app.post("/api/checkins", requirePerm("activities"), async (req, res) => {
   try {
     const { activityId, memberId, note, checkedAt } = req.body || {};
     const aid = Number(activityId);
@@ -1780,7 +1837,7 @@ app.post("/api/checkins", requireAuth, async (req, res) => {
   }
 });
 
-app.delete("/api/checkins/:id", requireAuth, async (req, res) => {
+app.delete("/api/checkins/:id", requirePerm("activities"), async (req, res) => {
   try {
     const id = Number(req.params.id);
     const row = await bizDb.getCheckinById(id);
@@ -1801,7 +1858,7 @@ app.delete("/api/checkins/:id", requireAuth, async (req, res) => {
 });
 
 /* ---------- 活动文件（本地 / 阿里云 OSS） ---------- */
-app.get("/api/activities/:id/files", requireAuth, async (req, res) => {
+app.get("/api/activities/:id/files", requirePerm("activities"), async (req, res) => {
   try {
     const activity = await bizDb.getActivityById(Number(req.params.id));
     if (!activity) return res.status(404).json({ ok: false, message: "活动不存在" });
@@ -1827,7 +1884,7 @@ app.get("/api/activities/:id/files", requireAuth, async (req, res) => {
 
 app.post(
   "/api/activities/:id/files",
-  requireAuth,
+  requirePerm("activities"),
   async (req, res, next) => {
     const activity = await bizDb.getActivityById(Number(req.params.id));
     if (!activity) return res.status(404).json({ ok: false, message: "活动不存在" });
@@ -1878,7 +1935,7 @@ app.get("/api/activities/:id/files/:name", requireAuth, async (req, res) => {
   res.download(full, path.basename(full));
 });
 
-app.delete("/api/activities/:id/files/:name", requireAuth, async (req, res) => {
+app.delete("/api/activities/:id/files/:name", requirePerm("activities"), async (req, res) => {
   try {
     const ok = await activityStorage.deleteFile(req.params.id, req.params.name);
     if (!ok) return res.status(404).json({ ok: false, message: "文件不存在" });
@@ -1891,7 +1948,7 @@ app.delete("/api/activities/:id/files/:name", requireAuth, async (req, res) => {
 });
 
 /* ---------- DLC 展示（地图） ---------- */
-app.get("/api/dlc", requireAuth, async (req, res) => {
+app.get("/api/dlc", requirePerm("dlc"), async (req, res) => {
   // type=all 返回地图 API + 本地补充（挂车/货物等）
   const typeRaw = String(req.query.type || "all");
   const type = typeRaw === "all" ? "all" : Number(typeRaw) || 1;
@@ -1955,7 +2012,7 @@ app.get("/api/dlc", requireAuth, async (req, res) => {
 });
 
 /* ---------- 商店管理 ---------- */
-app.get("/api/store", requireAuth, async (req, res) => {
+app.get("/api/store", requirePerm("store"), async (req, res) => {
   try {
     const items = await bizDb.listProducts();
     res.json({ ok: true, items });
@@ -1965,7 +2022,7 @@ app.get("/api/store", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/store", requireAuth, async (req, res) => {
+app.post("/api/store", requirePerm("store"), async (req, res) => {
   try {
     const { name, price, stock, status, desc } = req.body || {};
     if (!name) return res.status(400).json({ ok: false, message: "商品名称必填" });
@@ -1983,7 +2040,7 @@ app.post("/api/store", requireAuth, async (req, res) => {
   }
 });
 
-app.put("/api/store/:id", requireAuth, async (req, res) => {
+app.put("/api/store/:id", requirePerm("store"), async (req, res) => {
   try {
     const id = Number(req.params.id);
     const body = req.body || {};
@@ -2002,7 +2059,7 @@ app.put("/api/store/:id", requireAuth, async (req, res) => {
   }
 });
 
-app.delete("/api/store/:id", requireAuth, async (req, res) => {
+app.delete("/api/store/:id", requirePerm("store"), async (req, res) => {
   try {
     const ok = await bizDb.deleteProduct(Number(req.params.id));
     if (!ok) return res.status(404).json({ ok: false, message: "商品不存在" });
@@ -2014,7 +2071,7 @@ app.delete("/api/store/:id", requireAuth, async (req, res) => {
 });
 
 /* ---------- 兑换记录 ---------- */
-app.get("/api/redeems", requireAuth, async (req, res) => {
+app.get("/api/redeems", requirePerm("store"), async (req, res) => {
   try {
     let items = await bizDb.listRedeems();
     const products = (await bizDb.listProducts()).filter((p) => p.status !== "off");
@@ -2045,7 +2102,7 @@ app.get("/api/redeems", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/redeems", requireAuth, async (req, res) => {
+app.post("/api/redeems", requirePerm("store"), async (req, res) => {
   try {
     const { productId, memberId, note } = req.body || {};
     const pid = Number(productId);
@@ -2092,7 +2149,7 @@ app.post("/api/redeems", requireAuth, async (req, res) => {
   }
 });
 
-app.put("/api/redeems/:id/ship", requireAuth, async (req, res) => {
+app.put("/api/redeems/:id/ship", requirePerm("store"), async (req, res) => {
   try {
     const id = Number(req.params.id);
     const status = String(req.body?.shipStatus || req.body?.status || "").trim();
@@ -2108,7 +2165,7 @@ app.put("/api/redeems/:id/ship", requireAuth, async (req, res) => {
   }
 });
 
-app.delete("/api/redeems/:id", requireAuth, async (req, res) => {
+app.delete("/api/redeems/:id", requirePerm("store"), async (req, res) => {
   try {
     const ok = await bizDb.deleteRedeem(Number(req.params.id));
     if (!ok) return res.status(404).json({ ok: false, message: "记录不存在" });
@@ -2120,7 +2177,7 @@ app.delete("/api/redeems/:id", requireAuth, async (req, res) => {
 });
 
 /* ---------- 在线用户 ---------- */
-app.get("/api/online", requireAuth, (req, res) => {
+app.get("/api/online", requirePerm("monitor"), (req, res) => {
   const hostQ = String(req.query.host || "").trim().toLowerCase();
   const nameQ = String(req.query.loginName || "").trim().toLowerCase();
   let items;
@@ -2141,7 +2198,7 @@ app.get("/api/online", requireAuth, (req, res) => {
   res.json({ ok: true, items, total: items.length });
 });
 
-app.delete("/api/online/:id", requireAuth, (req, res) => {
+app.delete("/api/online/:id", requirePerm("monitor"), (req, res) => {
   const items = readJson("online.json", ONLINE_SEED);
   const id = Number(req.params.id);
   const idx = items.findIndex((r) => r.id === id);
