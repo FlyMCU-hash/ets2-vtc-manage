@@ -683,7 +683,7 @@ function pickSteamId(obj) {
 }
 
 function evmPlayerSources() {
-  return [evmApi.EVM_API_BASE, "https://da.vtcm.link"].filter(Boolean);
+  return [evmApi.EVM_API_BASE].filter(Boolean);
 }
 
 async function fetchEvmPlayerFrom(base, tmpId) {
